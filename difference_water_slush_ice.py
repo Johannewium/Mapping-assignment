@@ -1,3 +1,4 @@
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -13,148 +14,79 @@ plt.rcParams.update({
     "legend.fontsize": 14,
 })
 
-
-# 1. FILE PATHS
-
-csv_path = r"C:\Users\johan\OneDrive\Skrivebord\Mapping\Project\markedarea.csv"
-
-image_path = r"C:\Users\johan\OneDrive\Skrivebord\Mapping\Project\Greenland_Sentinel2_withSWIR\Sentinel2_2020_08_30km.tif"
-
-vertices_path = r"C:\Users\johan\OneDrive\Skrivebord\Mapping\Project\vertices"
-
-# Class names and colours
-
-class_names = [
-    "Water",
-    "Ice type 1",
-    "Ice type 2",
-    "Snow"
-]
+# 1. File paths and colours
+project = r"C:\Users\johan\OneDrive\Skrivebord\Mapping\Project"
+csv_path = fr"{project}\markedarea.csv"
+image_path = fr"{project}\Greenland_Sentinel2_withSWIR\Sentinel2_2020_08_30km.tif"
+vertices_path = fr"{project}\vertices"
 
 colors = {
     "Water": "orange",
     "Ice type 1": "red",
     "Ice type 2": "green",
-    "Snow": "blue"
+    "Snow": "blue",
 }
 
-
-# 2. READ SENTINEL-2 IMAGE
-
+# 2. Read Sentinel-2 image and stretch contrast
 with rasterio.open(image_path) as src:
     img = src.read().astype(float)
 
-nb, nrow, ncol = img.shape
-
-
-rgb = np.dstack([
-    img[2],
-    img[1],
-    img[0]
-])
-
-# Contrast stretch
+_, nrow, ncol = img.shape
+rgb = img[[2, 1, 0]].transpose(1, 2, 0)
 
 lo, hi = np.nanpercentile(rgb, (2, 98))
+rgb = np.clip((rgb - lo) / (hi - lo), 0, 1)
 
-rgb = np.clip(
-    (rgb - lo) / (hi - lo),
-    0, 1
-)
-
-
-# 3. LOAD TRAINING POLYGONS
-
-polygons = {
-    name: np.load(fr"{vertices_path}\{name}.npy")
-    for name in class_names
-}
-
-
-# 4. PLOT LOCATIONS OF MARKED AREAS
-
+# 3. Plot locations of marked areas
 fig, ax = plt.subplots(figsize=(12, 9))
+ax.imshow(rgb, extent=[0, 30, 30, 0])
 
-ax.imshow(
-    rgb,
-    extent=[0, 30, 30, 0]
+for name, color in colors.items():
+    polygon = np.load(fr"{vertices_path}\{name}.npy")
+    polygon = np.vstack([polygon, polygon[0]])
+    x, y = (polygon / [ncol, nrow] * 30).T
+
+    ax.plot(x, y, color=color, linewidth=2.5, label=name)
+
+ax.set(
+    title="RGB Image of August 2020 with Marked Areas",
+    xlabel="Distance (km)",
+    ylabel="Distance (km)",
+    xlim=(0, 30),
+    ylim=(30, 0),
+    xticks=np.arange(0, 31, 5),
+    yticks=np.arange(0, 31, 5),
 )
-
-for name in class_names:
-
-    polygon = polygons[name]
-
-    # Convert pixel coordinates to kilometres
-    x_km = polygon[:, 0] / ncol * 30
-    y_km = polygon[:, 1] / nrow * 30
-
-    # Plot closed polygon boundaries
-    ax.plot(
-        np.append(x_km, x_km[0]),
-        np.append(y_km, y_km[0]),
-        color=colors[name],
-        linewidth=2.5,
-        label=name
-    )
-
-ax.set_title("RGB Image of August 2020 with Marked Areas")
-
-ax.set_xlabel("Distance (km)")
-ax.set_ylabel("Distance (km)")
-
-ax.set_xlim(0, 30)
-ax.set_ylim(30, 0)
-
-ax.set_xticks(np.arange(0, 31, 5))
-ax.set_yticks(np.arange(0, 31, 5))
 
 ax.legend(loc="upper right", framealpha=0.9)
-
 plt.tight_layout()
 plt.show()
 
-# --------------------------------------------------
-# 5. READ TRAINING DATA
-# --------------------------------------------------
-
+# 4. Calculate mean spectral reflectance
 train = pd.read_csv(csv_path)
+spectral_means = train.drop(columns="cell").groupby("class").mean() / 10000
 
-band_cols = [
-    col for col in train.columns
-    if col not in ["class", "cell"]
-]
-
-# Calculate mean reflectance for each class and band
-
-spectral_means = (
-    train.groupby("class")[band_cols].mean() / 10000
-)
-
-# --------------------------------------------------
-# 6. PLOT SPECTRAL SIGNATURES
-# --------------------------------------------------
-
+# 5. Plot spectral signatures
 fig, ax = plt.subplots(figsize=(10, 6))
 
-for name in class_names:
-
+for name, color in colors.items():
     ax.plot(
-        band_cols,
+        spectral_means.columns,
         spectral_means.loc[name],
-        color=colors[name],
+        color=color,
         marker="o",
         markersize=6,
         linewidth=2,
-        label=name
+        label=name,
     )
 
-ax.set_title("Spectral Signatures of Water, Ice and Snow")
-
-ax.set_xlabel("Sentinel-2 Band")
-ax.set_ylabel("Mean Reflectance")
+ax.set(
+    title="Spectral Signatures of Water, Ice and Snow",
+    xlabel="Sentinel-2 Band",
+    ylabel="Mean Reflectance",
+)
 
 ax.legend()
 ax.grid(alpha=0.3)
-
 plt.tight_layout()
 plt.show()
